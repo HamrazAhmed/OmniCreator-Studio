@@ -1,0 +1,70 @@
+# =========================================================================
+# Android & Gradle Build Artifacts
+# =========================================================================
+*.iml
+.gradle/
+.kotlin/
+/build/
+app/build/
+*/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# =========================================================================
+# Local SDK & Machine Configuration
+# =========================================================================
+local.properties
+*.properties.local
+
+# =========================================================================
+# Secrets, Credentials & Environment Variables (CRITICAL: NEVER COMMIT)
+# =========================================================================
+.env
+.env.local
+.env.*.local
+*.env
+firebase-applet-config.json
+google-services.json
+firebase-debug.log
+
+# =========================================================================
+# Keystores & Signing Keys (CRITICAL: NEVER COMMIT)
+# =========================================================================
+*.jks
+*.keystore
+debug.keystore
+my-upload-key.jks
+signing-config.json
+
+# =========================================================================
+# Binary Outputs & Archives
+# =========================================================================
+*.apk
+*.ap_
+*.aab
+*.zip
+*.tar.gz
+
+# =========================================================================
+# Android Studio / IntelliJ IDEA Workspace
+# =========================================================================
+.idea/
+!.idea/codeStyles/
+!.idea/runConfigurations/
+*.swp
+*~
+
+# =========================================================================
+# OS-Specific Junk Files
+# =========================================================================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# =========================================================================
+# Node / Web Artifacts (if any web companion exists)
+# =========================================================================
+node_modules/
+dist/
+.next/
