@@ -1,6 +1,7 @@
 package com.example
 
 import android.os.Bundle
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Description
@@ -44,7 +46,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,11 +68,14 @@ import com.example.data.entity.AiModelAccountEntity
 import com.example.data.entity.NicheProfileEntity
 import com.example.data.entity.ScriptProjectEntity
 import com.example.data.entity.SocialAccountEntity
+import com.example.security.WebViewSecurityPolicy
 import com.example.ui.components.AddAiAccountDialog
 import com.example.ui.components.AddNicheProfileDialog
 import com.example.ui.components.AddScriptDialog
 import com.example.ui.components.AddSocialAccountDialog
 import com.example.ui.components.BackupVaultDialog
+import com.example.ui.components.StudioLockScreen
+import com.example.ui.components.StudioPinSettingsDialog
 import com.example.ui.screens.AccountsScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.SandboxWorkspaceScreen
@@ -78,6 +87,10 @@ import com.example.viewmodel.CreatorViewModel
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setFlags(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_SECURE
+        )
         enableEdgeToEdge()
         setContent {
             var isDarkStudio by rememberSaveable { mutableStateOf(true) }
@@ -120,6 +133,29 @@ fun OmniCreatorApp(
     val vaultPassphrase by viewModel.vaultPassphrase.collectAsStateWithLifecycle()
     val connectedDriveEmail by viewModel.connectedDriveEmail.collectAsStateWithLifecycle()
     val driveSessionActive by viewModel.driveSessionActive.collectAsStateWithLifecycle()
+    val isPinConfigured by viewModel.isPinConfigured.collectAsStateWithLifecycle()
+    val isStudioLocked by viewModel.isStudioLocked.collectAsStateWithLifecycle()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                WebViewSecurityPolicy.purgeWebViewSessionState()
+                viewModel.lockStudioIfConfigured()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    if (isStudioLocked) {
+        StudioLockScreen(
+            onVerifyPin = { pin -> viewModel.unlockStudioWithPin(pin) }
+        )
+        return
+    }
 
     var currentScreenIndex by remember { mutableIntStateOf(0) }
 
@@ -137,6 +173,7 @@ fun OmniCreatorApp(
     var editingNiche by remember { mutableStateOf<NicheProfileEntity?>(null) }
 
     var showBackupVaultDialog by remember { mutableStateOf(false) }
+    var showPinSettingsDialog by remember { mutableStateOf(false) }
 
     val isInsideFullWebView = currentScreenIndex == 3 &&
         (activeWorkspacePlatform != null || activeAiWebAccount != null)
@@ -201,6 +238,17 @@ fun OmniCreatorApp(
                                     color = StudioEmeraldSuccess
                                 )
                             }
+                        }
+
+                        IconButton(
+                            onClick = { showPinSettingsDialog = true },
+                            modifier = Modifier.testTag("pin_lock_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isPinConfigured) Icons.Default.Lock else Icons.Default.LockOpen,
+                                contentDescription = if (isPinConfigured) "App Lock PIN Enabled" else "Configure App Lock PIN",
+                                tint = if (isPinConfigured) StudioEmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
 
                         IconButton(
@@ -617,6 +665,21 @@ fun OmniCreatorApp(
             onDismiss = {
                 showBackupVaultDialog = false
             }
+        )
+    }
+
+    if (showPinSettingsDialog) {
+        StudioPinSettingsDialog(
+            isPinConfigured = isPinConfigured,
+            onSetPin = { pin ->
+                viewModel.configureAppPin(pin)
+                Toast.makeText(context, "Studio PIN lock enabled", Toast.LENGTH_SHORT).show()
+            },
+            onDisablePin = {
+                viewModel.disableAppPin()
+                Toast.makeText(context, "Studio PIN lock removed", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showPinSettingsDialog = false }
         )
     }
 }
