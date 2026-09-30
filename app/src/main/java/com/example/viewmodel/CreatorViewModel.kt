@@ -57,6 +57,8 @@ class CreatorViewModel(application: Application) : AndroidViewModel(application)
     val vaultPassphrase = MutableStateFlow(BackupVaultManager.getVaultPassphrase(application))
     val connectedDriveEmail = MutableStateFlow(BackupVaultManager.getConnectedDriveEmail(application))
     val driveSessionActive = MutableStateFlow(BackupVaultManager.getDriveDecryptedCookies(application).isNotBlank())
+    val isPinConfigured = MutableStateFlow(BackupVaultManager.isAppPinConfigured(application))
+    val isStudioLocked = MutableStateFlow(BackupVaultManager.isAppPinConfigured(application))
 
     // Filtered scripts stream
     val filteredScripts: StateFlow<List<ScriptProjectEntity>>
@@ -189,10 +191,41 @@ class CreatorViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateVaultPassphrase(newPassphrase: String) {
+        val clean = newPassphrase.trim()
+        if (clean.length < 8) return
         val app = getApplication<Application>()
-        BackupVaultManager.setVaultPassphrase(app, newPassphrase)
+        BackupVaultManager.setVaultPassphrase(app, clean)
         vaultPassphrase.value = BackupVaultManager.getVaultPassphrase(app)
         triggerManualBackupSync()
+    }
+
+    fun configureAppPin(pin: String) {
+        val app = getApplication<Application>()
+        BackupVaultManager.setAppPin(app, pin)
+        isPinConfigured.value = true
+        isStudioLocked.value = false
+    }
+
+    fun disableAppPin() {
+        val app = getApplication<Application>()
+        BackupVaultManager.clearAppPin(app)
+        isPinConfigured.value = false
+        isStudioLocked.value = false
+    }
+
+    fun unlockStudioWithPin(pin: String): Boolean {
+        val app = getApplication<Application>()
+        val ok = BackupVaultManager.verifyAppPin(app, pin)
+        if (ok) {
+            isStudioLocked.value = false
+        }
+        return ok
+    }
+
+    fun lockStudioIfConfigured() {
+        if (isPinConfigured.value) {
+            isStudioLocked.value = true
+        }
     }
 
     fun linkAutoBackupFile(uri: Uri) {

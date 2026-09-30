@@ -73,6 +73,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -95,6 +96,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.entity.AiModelAccountEntity
 import com.example.data.entity.NicheProfileEntity
 import com.example.data.entity.ScriptProjectEntity
+import com.example.security.WebViewSecurityPolicy
 import com.example.ui.components.PlatformEmblemIcon
 import com.example.ui.theme.BrandChatGPT
 import com.example.ui.theme.BrandClaude
@@ -711,6 +713,12 @@ fun ActivePlatformWebViewContainer(
         webViewInstance?.loadUrl(url)
     }
 
+    DisposableEffect(niche.id, platform) {
+        onDispose {
+            WebViewSecurityPolicy.purgeWebViewSessionState()
+        }
+    }
+
     val matchingScript = remember(scripts, niche.id, platform) {
         scripts.firstOrNull {
             it.nicheId == niche.id &&
@@ -812,11 +820,16 @@ fun ActivePlatformWebViewContainer(
 
                         IconButton(
                             onClick = {
-                                try {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl))
-                                    context.startActivity(intent)
-                                } catch (_: Exception) {
-                                    Toast.makeText(context, "Could not open external browser", Toast.LENGTH_SHORT).show()
+                                val parsed = Uri.parse(currentUrl)
+                                if (WebViewSecurityPolicy.isAllowedHttpsUrl(parsed, WebViewSecurityPolicy.SOCIAL_PLATFORM_DOMAINS)) {
+                                    try {
+                                        val intent = Intent(Intent.ACTION_VIEW, parsed)
+                                        context.startActivity(intent)
+                                    } catch (_: Exception) {
+                                        Toast.makeText(context, "Could not open external browser", Toast.LENGTH_SHORT).show()
+                                    }
+                                } else {
+                                    Toast.makeText(context, "Blocked unsafe URL scheme", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         ) {
@@ -888,14 +901,7 @@ fun ActivePlatformWebViewContainer(
                     factory = { ctx ->
                         WebView(ctx).apply {
                             webViewInstance = this
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.allowFileAccess = false
-                            settings.allowContentAccess = false
-                            settings.loadWithOverviewMode = true
-                            settings.useWideViewPort = true
-                            settings.databaseEnabled = true
-                            settings.cacheMode = WebSettings.LOAD_DEFAULT
+                            WebViewSecurityPolicy.configureHardenedWebView(this)
 
                             webViewClient = object : WebViewClient() {
                                 override fun onPageStarted(view: WebView?, pageUrl: String?, favicon: Bitmap?) {
@@ -906,15 +912,25 @@ fun ActivePlatformWebViewContainer(
                                 override fun onPageFinished(view: WebView?, pageUrl: String?) {
                                     isLoading = false
                                     pageUrl?.let {
-                                        val cookies = CookieManager.getInstance().getCookie(it) ?: ""
-                                        if (cookies.isNotBlank()) {
-                                            onSaveEncryptedSession(niche.id, platform, cookies)
+                                        val parsed = Uri.parse(it)
+                                        if (WebViewSecurityPolicy.isAllowedHttpsUrl(parsed, WebViewSecurityPolicy.SOCIAL_PLATFORM_DOMAINS)) {
+                                            val cookies = CookieManager.getInstance().getCookie(it) ?: ""
+                                            if (cookies.isNotBlank()) {
+                                                onSaveEncryptedSession(niche.id, platform, cookies)
+                                            }
                                         }
                                     }
                                 }
 
                                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                    return false
+                                    val allowed = WebViewSecurityPolicy.isAllowedHttpsUrl(
+                                        request?.url,
+                                        WebViewSecurityPolicy.SOCIAL_PLATFORM_DOMAINS
+                                    )
+                                    if (!allowed) {
+                                        Toast.makeText(ctx, "Blocked navigation outside trusted platform domains", Toast.LENGTH_SHORT).show()
+                                    }
+                                    return !allowed
                                 }
                             }
 
@@ -1196,19 +1212,23 @@ fun ActiveAiWebContainer(
                 factory = { ctx ->
                     WebView(ctx).apply {
                         webViewInstance = this
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.allowFileAccess = false
-                        settings.allowContentAccess = false
-                        settings.loadWithOverviewMode = true
-                        settings.useWideViewPort = true
-                        settings.databaseEnabled = true
+                        WebViewSecurityPolicy.configureHardenedWebView(this)
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 isLoading = true
                             }
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 isLoading = false
+                            }
+                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                val allowed = WebViewSecurityPolicy.isAllowedHttpsUrl(
+                                    request?.url,
+                                    WebViewSecurityPolicy.AI_PORTAL_DOMAINS
+                                )
+                                if (!allowed) {
+                                    Toast.makeText(ctx, "Blocked untrusted external redirect", Toast.LENGTH_SHORT).show()
+                                }
+                                return !allowed
                             }
                         }
                         webChromeClient = object : WebChromeClient() {

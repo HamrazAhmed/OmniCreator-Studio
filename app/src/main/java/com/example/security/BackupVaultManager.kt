@@ -28,8 +28,41 @@ object BackupVaultManager {
     private const val KEY_VAULT_PASSPHRASE = "vault_passphrase"
     private const val KEY_CONNECTED_DRIVE_EMAIL = "connected_drive_email"
     private const val KEY_DRIVE_ENCRYPTED_COOKIES = "drive_encrypted_cookies"
-    private const val DEFAULT_PASSPHRASE = "OmniCreatorDefaultVaultKey2026"
+    private const val KEY_APP_PIN_SALT = "app_pin_salt"
+    private const val KEY_APP_PIN_DIGEST = "app_pin_digest"
+    private const val MIN_PASSPHRASE_LENGTH = 8
     private const val CLOUD_SNAPSHOT_FILENAME = "omnicreator_google_drive_cloud_vault.json"
+
+    fun isAppPinConfigured(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val salt = prefs.getString(KEY_APP_PIN_SALT, "") ?: ""
+        val digest = prefs.getString(KEY_APP_PIN_DIGEST, "") ?: ""
+        return salt.isNotBlank() && digest.isNotBlank()
+    }
+
+    fun setAppPin(context: Context, pin: String) {
+        val (saltB64, digestB64) = SecurityVault.hashPin(pin.trim())
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_APP_PIN_SALT, saltB64)
+            .putString(KEY_APP_PIN_DIGEST, digestB64)
+            .apply()
+    }
+
+    fun verifyAppPin(context: Context, pin: String): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val salt = prefs.getString(KEY_APP_PIN_SALT, "") ?: ""
+        val digest = prefs.getString(KEY_APP_PIN_DIGEST, "") ?: ""
+        return SecurityVault.verifyPin(pin.trim(), salt, digest)
+    }
+
+    fun clearAppPin(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_APP_PIN_SALT)
+            .remove(KEY_APP_PIN_DIGEST)
+            .apply()
+    }
 
     fun getConnectedDriveEmail(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -100,14 +133,17 @@ object BackupVaultManager {
             val decrypted = SecurityVault.decrypt(encrypted)
             if (decrypted.isNotBlank()) return decrypted
         }
-        val uniquePass = java.util.UUID.randomUUID().toString().replace("-", "")
+        val uniquePass = SecurityVault.generateRandomSecretToken(24)
         setVaultPassphrase(context, uniquePass)
         return uniquePass
     }
 
     fun setVaultPassphrase(context: Context, passphrase: String) {
+        val clean = passphrase.trim()
+        require(clean.length >= MIN_PASSPHRASE_LENGTH) {
+            "Backup passphrase must be at least $MIN_PASSPHRASE_LENGTH characters"
+        }
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val clean = passphrase.trim().ifBlank { DEFAULT_PASSPHRASE }
         prefs.edit().putString(KEY_VAULT_PASSPHRASE, SecurityVault.encrypt(clean)).apply()
     }
 
@@ -215,9 +251,10 @@ object BackupVaultManager {
 
         val wrapper = JSONObject()
         wrapper.put("app", "OmniCreatorStudio")
+        wrapper.put("version", 2)
         wrapper.put("cipher", "AES-256-GCM-PBKDF2")
-        wrapper.put("googleDriveAccount", driveAccountEmail)
-        wrapper.put("payload", SecurityVault.encryptPortable(root.toString(), passphrase))
+        wrapper.put("kdfIterations", SecurityVault.PBKDF2_ITERATIONS)
+        wrapper.put("payload", SecurityVault.encryptPortable(root.toString(), passphrase, SecurityVault.PBKDF2_ITERATIONS))
         return wrapper.toString(2)
     }
 
@@ -226,12 +263,19 @@ object BackupVaultManager {
         passphrase: String
     ): DecryptedBackupBundle {
         val wrapper = JSONObject(fileContent.trim())
+        val cipher = wrapper.optString("cipher", "")
+        require(cipher == "AES-256-GCM-PBKDF2") { "Unsupported vault cipher format" }
+        val iterations = if (wrapper.has("kdfIterations")) {
+            wrapper.getInt("kdfIterations")
+        } else {
+            12_000
+        }
         val encryptedPayload = wrapper.getString("payload")
-        val decryptedJson = SecurityVault.decryptPortable(encryptedPayload, passphrase)
+        val decryptedJson = SecurityVault.decryptPortable(encryptedPayload, passphrase, iterations)
         val root = JSONObject(decryptedJson)
 
         val exportedAt = root.optLong("exportedAt", System.currentTimeMillis())
-        val driveAccountEmail = root.optString("driveAccountEmail", wrapper.optString("googleDriveAccount", ""))
+        val driveAccountEmail = root.optString("driveAccountEmail", "")
 
         val scripts = mutableListOf<ScriptProjectEntity>()
         val scriptsArr = root.optJSONArray("scripts") ?: JSONArray()

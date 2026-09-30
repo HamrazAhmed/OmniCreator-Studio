@@ -1,13 +1,18 @@
 package com.example
 
 import android.content.Context
+import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.entity.AiModelAccountEntity
 import com.example.data.entity.NicheProfileEntity
 import com.example.data.entity.ScriptProjectEntity
 import com.example.data.entity.SocialAccountEntity
 import com.example.security.BackupVaultManager
+import com.example.security.SecurityVault
+import com.example.security.WebViewSecurityPolicy
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -93,6 +98,7 @@ class ExampleRobolectricTest {
         )
 
         assertTrue(payload.contains("AES-256-GCM-PBKDF2"))
+        assertFalse(payload.contains("creator.us@example.com"))
         val restored = BackupVaultManager.parseEncryptedBackupPayload(payload, passphrase)
         assertEquals("creator.us@example.com", restored.driveAccountEmail)
         assertEquals(1, restored.scripts.size)
@@ -101,5 +107,58 @@ class ExampleRobolectricTest {
         assertEquals("creator.us@example.com", restored.aiAccounts.first().accountEmail)
         assertEquals(1, restored.nicheProfiles.size)
         assertEquals("Tech & AI Empire", restored.nicheProfiles.first().nicheName)
+    }
+
+    @Test
+    fun `webview domain allowlist blocks suffix spoofing and cleartext http`() {
+        assertTrue(
+            WebViewSecurityPolicy.isAllowedHttpsUrl(
+                Uri.parse("https://accounts.google.com/signin"),
+                WebViewSecurityPolicy.GOOGLE_DRIVE_DOMAINS
+            )
+        )
+        assertFalse(
+            WebViewSecurityPolicy.isAllowedHttpsUrl(
+                Uri.parse("https://evilgoogle.com/phish"),
+                WebViewSecurityPolicy.GOOGLE_DRIVE_DOMAINS
+            )
+        )
+        assertFalse(
+            WebViewSecurityPolicy.isAllowedHttpsUrl(
+                Uri.parse("http://www.tiktok.com/login"),
+                WebViewSecurityPolicy.SOCIAL_PLATFORM_DOMAINS
+            )
+        )
+    }
+
+    @Test
+    fun `app pin configuration and verification lifecycle`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        BackupVaultManager.clearAppPin(context)
+        assertFalse(BackupVaultManager.isAppPinConfigured(context))
+
+        BackupVaultManager.setAppPin(context, "4826")
+        assertTrue(BackupVaultManager.isAppPinConfigured(context))
+        assertTrue(BackupVaultManager.verifyAppPin(context, "4826"))
+        assertFalse(BackupVaultManager.verifyAppPin(context, "1234"))
+    }
+
+    @Test
+    fun `portable encryption roundtrip and pin hashing`() {
+        val secret = "session_cookie_token=abc123; secure=true"
+        val pass = "StrongStudioPass2026!"
+        val encrypted = SecurityVault.encryptPortable(secret, pass)
+
+        assertNotEquals(secret, encrypted)
+        assertEquals(secret, SecurityVault.decryptPortable(encrypted, pass))
+
+        val (salt, digest) = SecurityVault.hashPin("7391")
+        assertTrue(SecurityVault.verifyPin("7391", salt, digest))
+        assertFalse(SecurityVault.verifyPin("0000", salt, digest))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `blank portable passphrase throws`() {
+        SecurityVault.encryptPortable("sensitive-data", "   ")
     }
 }

@@ -40,6 +40,11 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import com.example.security.WebViewSecurityPolicy
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -98,6 +103,7 @@ fun BackupVaultDialog(
 ) {
     val context = LocalContext.current
     var passphrase by remember { mutableStateOf(currentPassphrase) }
+    var showPassphrase by remember { mutableStateOf(false) }
     var googleEmailInput by remember(connectedDriveEmail) {
         mutableStateOf(
             connectedDriveEmail.ifBlank {
@@ -112,10 +118,14 @@ fun BackupVaultDialog(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri: Uri? ->
         if (uri != null) {
+            if (passphrase.trim().length < 8) {
+                Toast.makeText(context, "Set a passphrase of at least 8 characters first", Toast.LENGTH_LONG).show()
+                return@rememberLauncherForActivityResult
+            }
             if (googleEmailInput.isNotBlank()) {
                 onConnectGoogleDriveAccount(googleEmailInput, "")
             }
-            onSavePassphrase(passphrase)
+            onSavePassphrase(passphrase.trim())
             onLinkAutoBackupUri(uri)
             Toast.makeText(
                 context,
@@ -241,9 +251,11 @@ fun BackupVaultDialog(
                                         ViewGroup.LayoutParams.MATCH_PARENT,
                                         ViewGroup.LayoutParams.MATCH_PARENT
                                     )
+                                    WebViewSecurityPolicy.configureHardenedWebView(
+                                        this,
+                                        customUserAgent = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                                    )
                                     val cookieManager = CookieManager.getInstance()
-                                    cookieManager.setAcceptCookie(true)
-                                    cookieManager.setAcceptThirdPartyCookies(this, true)
 
                                     // Restore any previously encrypted Google Drive session cookies
                                     val savedCookies = onGetDecryptedDriveCookies()
@@ -258,17 +270,6 @@ fun BackupVaultDialog(
                                         cookieManager.flush()
                                     }
 
-                                    settings.apply {
-                                        javaScriptEnabled = true
-                                        domStorageEnabled = true
-                                        databaseEnabled = true
-                                        allowFileAccess = false
-                                        allowContentAccess = false
-                                        cacheMode = WebSettings.LOAD_DEFAULT
-                                        userAgentString =
-                                            "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
-                                    }
-
                                     webChromeClient = object : WebChromeClient() {
                                         override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                             webProgress = newProgress
@@ -280,14 +281,10 @@ fun BackupVaultDialog(
                                             view: WebView?,
                                             request: WebResourceRequest?
                                         ): Boolean {
-                                            val targetUri = request?.url ?: return false
-                                            val host = targetUri.host?.lowercase() ?: return true
-                                            // Restrict navigation strictly to trusted Google authentication & drive endpoints
-                                            return if (host.endsWith("google.com") || host.endsWith("googleusercontent.com") || host.endsWith("gstatic.com")) {
-                                                false
-                                            } else {
-                                                true
-                                            }
+                                            return !WebViewSecurityPolicy.isAllowedHttpsUrl(
+                                                request?.url,
+                                                WebViewSecurityPolicy.GOOGLE_DRIVE_DOMAINS
+                                            )
                                         }
 
                                         override fun onPageFinished(view: WebView?, url: String?) {
@@ -600,10 +597,14 @@ fun BackupVaultDialog(
 
                             OutlinedButton(
                                 onClick = {
+                                    if (passphrase.trim().length < 8) {
+                                        Toast.makeText(context, "Passphrase must be at least 8 characters", Toast.LENGTH_SHORT).show()
+                                        return@OutlinedButton
+                                    }
                                     if (googleEmailInput.isNotBlank()) {
                                         onConnectGoogleDriveAccount(googleEmailInput, "")
                                     }
-                                    onSavePassphrase(passphrase)
+                                    onSavePassphrase(passphrase.trim())
                                     onTriggerManualSync()
                                     Toast.makeText(
                                         context,
@@ -625,21 +626,51 @@ fun BackupVaultDialog(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     // STEP 3: Portable Passphrase + Restore after Reinstall
+                    val passphraseTooShort = passphrase.trim().length < 8
                     OutlinedTextField(
                         value = passphrase,
-                        onValueChange = {
-                            passphrase = it
-                            onSavePassphrase(it)
-                        },
+                        onValueChange = { passphrase = it },
                         label = { Text("Portable Recovery Passphrase (AES-256)") },
+                        visualTransformation = if (showPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPassphrase = !showPassphrase }) {
+                                Icon(
+                                    imageVector = if (showPassphrase) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showPassphrase) "Hide passphrase" else "Show passphrase"
+                                )
+                            }
+                        },
+                        isError = passphraseTooShort,
                         supportingText = {
-                            Text("Decrypts your Niche sessions & scripts when restoring on a new or reinstalled device.")
+                            Text(
+                                if (passphraseTooShort) {
+                                    "Minimum 8 characters required to encrypt or save vault passphrase."
+                                } else {
+                                    "Decrypts your Niche sessions & scripts when restoring on a new or reinstalled device."
+                                }
+                            )
                         },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("vault_passphrase_input")
                     )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                    OutlinedButton(
+                        onClick = {
+                            if (passphraseTooShort) {
+                                Toast.makeText(context, "Passphrase must be at least 8 characters", Toast.LENGTH_SHORT).show()
+                            } else {
+                                onSavePassphrase(passphrase.trim())
+                                Toast.makeText(context, "Recovery passphrase updated", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        enabled = !passphraseTooShort,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Save Passphrase", fontWeight = FontWeight.SemiBold)
+                    }
 
                     Spacer(modifier = Modifier.height(10.dp))
                     HorizontalDivider()
